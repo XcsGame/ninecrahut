@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>体素世界 - 类似我的世界</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { touch-action: none; -webkit-user-select: none; user-select: none; }
+    body {
+      font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+      overflow: hidden;
+      background: #1a1a2e;
+      cursor: default;
+      position: fixed;
+      inset: 0;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    body.playing { cursor: none; }
+    #canvas { display: block; width: 100%; height: 100%; position: relative; touch-action: none; }
+    #canvas canvas { display: block; width: 100% !important; height: 100% !important; touch-action: none; }
+    #crosshair {
+      position: fixed;
+      left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      width: 20px; height: 20px;
+      pointer-events: none;
+      z-index: 100;
+    }
+    #crosshair::before, #crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(255,255,255,0.9);
+      box-shadow: 0 0 2px #000;
+    }
+    #crosshair::before {
+      width: 2px; height: 20px;
+      left: 9px; top: 0;
+    }
+    #crosshair::after {
+      width: 20px; height: 2px;
+      left: 0; top: 9px;
+    }
+    #hotbar {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 4px;
+      padding: 6px;
+      background: rgba(0,0,0,0.6);
+      border: 3px solid #555;
+      border-radius: 8px;
+      z-index: 100;
+      box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+    }
+    .hotbar-slot {
+      width: 52px; min-height: 52px;
+      background: rgba(80,80,80,0.8);
+      border: 2px solid #444;
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 2px;
+      font-size: 18px;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+    .hotbar-slot .hotbar-color { font-size: 22px; line-height: 1; }
+    .hotbar-slot .hotbar-name { font-size: 9px; color: #ddd; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hotbar-slot:hover { border-color: #888; }
+    .hotbar-slot.selected {
+      border-color: #fff;
+      box-shadow: 0 0 12px rgba(255,255,255,0.3);
+      transform: scale(1.05);
+    }
+    #hint {
+      position: fixed;
+      bottom: 90px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255,255,255,0.85);
+      font-size: 14px;
+      text-shadow: 0 1px 3px #000;
+      z-index: 100;
+    }
+    #start-screen {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      padding: 16px;
+      background: linear-gradient(180deg, rgba(0,0,0,0.6) 0%, transparent 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      z-index: 200;
+      pointer-events: none;
+    }
+    #start-screen h1 { font-size: 28px; color: #fff; text-shadow: 0 0 12px #000; margin-bottom: 4px; }
+    #start-screen p { font-size: 14px; color: rgba(255,255,255,0.9); }
+
+    @media (max-width: 768px), (pointer: coarse) {
+      #hotbar { bottom: max(12px, env(safe-area-inset-bottom)); gap: 3px; padding: 4px; }
+      .hotbar-slot { width: 44px; min-height: 44px; padding: 2px 1px; font-size: 14px; min-width: 44px; }
+      .hotbar-slot .hotbar-color { font-size: 18px; }
+      .hotbar-slot .hotbar-name { font-size: 8px; }
+      #hint { bottom: 72px; font-size: 12px; }
+      #crosshair { width: 16px; height: 16px; }
+      #crosshair::before { height: 16px; left: 7px; }
+      #crosshair::after { width: 16px; top: 7px; }
+    }
+
+    #mobile-controls { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 90; }
+    #mobile-controls.active { display: block; pointer-events: auto; }
+    #mobile-controls * { pointer-events: auto; }
+    .mobile-dpad {
+      position: absolute;
+      left: max(12px, env(safe-area-inset-left));
+      bottom: max(100px, calc(80px + env(safe-area-inset-bottom)));
+      width: 120px; height: 120px;
+      display: grid;
+      grid-template-areas: ". w ." "a . d" ". s .";
+      grid-template-columns: 1fr 1fr 1fr;
+      grid-template-rows: 1fr 1fr 1fr;
+      gap: 4px;
+      align-items: center;
+      justify-items: center;
+    }
+    .mobile-dpad button {
+      width: 36px; height: 36px;
+      background: rgba(0,0,0,0.5);
+      border: 2px solid rgba(255,255,255,0.4);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 14px;
+      touch-action: none;
+    }
+    .mobile-dpad button:active { background: rgba(255,255,255,0.3); }
+    .mobile-dpad .btn-w { grid-area: w; }
+    .mobile-dpad .btn-s { grid-area: s; }
+    .mobile-dpad .btn-a { grid-area: a; }
+    .mobile-dpad .btn-d { grid-area: d; }
+    #mobile-jump {
+      position: absolute;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(100px, calc(80px + env(safe-area-inset-bottom)));
+      width: 56px; height: 56px;
+      background: rgba(0,0,0,0.5);
+      border: 2px solid rgba(255,255,255,0.4);
+      border-radius: 50%;
+      color: #fff;
+      font-size: 12px;
+      touch-action: none;
+    }
+    #mobile-jump:active { background: rgba(255,255,255,0.3); }
+    #mobile-look { position: absolute; top: 0; right: 0; width: 55%; height: 100%; touch-action: none; }
+    #mobile-break {
+      position: absolute;
+      right: max(16px, env(safe-area-inset-right));
+      top: 50%;
+      transform: translateY(-50%);
+      width: 52px; height: 52px;
+      background: rgba(200,80,80,0.5);
+      border: 2px solid rgba(255,255,255,0.5);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 11px;
+      touch-action: none;
+    }
+    #mobile-place {
+      position: absolute;
+      right: max(16px, env(safe-area-inset-right));
+      top: calc(50% - 70px);
+      transform: translateY(-50%);
+      width: 52px; height: 52px;
+      background: rgba(80,200,80,0.5);
+      border: 2px solid rgba(255,255,255,0.5);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 11px;
+      touch-action: none;
+    }
+    #inventory {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.85);
+      z-index: 300;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    #inventory.open { display: flex; flex-direction: column; }
+    #inventory-title { color: #fff; font-size: 20px; margin-bottom: 12px; }
+    #inventory-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+      gap: 8px;
+      max-width: 420px;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+    .inventory-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 8px;
+      background: rgba(60,60,60,0.9);
+      border: 2px solid #555;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .inventory-cell:hover { border-color: #fff; background: rgba(80,80,80,0.95); }
+    .inventory-cell .inventory-color { font-size: 28px; line-height: 1; margin-bottom: 6px; }
+    .inventory-cell-name { font-size: 12px; text-align: center; line-height: 1.2; }
+    #inventory-close { margin-top: 16px; padding: 10px 24px; font-size: 16px; cursor: pointer; background: #444; color: #fff; border: 2px solid #666; border-radius: 8px; }
+    #mobile-inventory-btn {
+      position: absolute;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(170px, calc(150px + env(safe-area-inset-bottom)));
+      width: 48px; height: 48px;
+      background: rgba(0,0,0,0.5);
+      border: 2px solid rgba(255,255,255,0.4);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 12px;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas"></div>
+  <div id="crosshair"></div>
+  <div id="hotbar"></div>
+  <div id="hint">点击画面开始 · E 背包 · WASD 移动 · 空格跳跃 · 左键破坏 · 右键放置 · 1-9 选方块 · ESC 释放鼠标</div>
+  <div id="start-screen">
+    <h1>体素世界</h1>
+    <p id="start-hint">点击画面任意处开始游戏</p>
+  </div>
+  <div id="mobile-controls">
+    <div class="mobile-dpad">
+      <button type="button" class="btn-w" data-move="forward">W</button>
+      <button type="button" class="btn-s" data-move="back">S</button>
+      <button type="button" class="btn-a" data-move="left">A</button>
+      <button type="button" class="btn-d" data-move="right">D</button>
+    </div>
+    <button type="button" id="mobile-jump">跳</button>
+    <div id="mobile-look"></div>
+    <button type="button" id="mobile-break">挖</button>
+    <button type="button" id="mobile-place">放</button>
+  </div>
+  <div id="inventory">
+    <div id="inventory-title">背包 · 点击方块填入当前快捷栏</div>
+    <div id="inventory-grid"></div>
+    <button type="button" id="inventory-close">关闭 (E / ESC)</button>
+  </div>
+  <button type="button" id="mobile-inventory-btn" style="display:none;">背包</button>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    (function() {
+      const BLOCK_TYPES = {
+        grass:    { name: '草地',   color: 0x5a8f4a, top: 0x6b9f5a, side: 0x5a8f4a, bottom: 0x4a3520 },
+        dirt:     { name: '泥土',   color: 0x8B6914, top: 0x8B6914, side: 0x8B6914, bottom: 0x8B6914 },
+        stone:    { name: '石头',   color: 0x7a7a7a, top: 0x7a7a7a, side: 0x7a7a7a, bottom: 0x7a7a7a },
+        cobble:   { name: '圆石',   color: 0x6b6b6b, top: 0x6b6b6b, side: 0x6b6b6b, bottom: 0x6b6b6b },
+        wood:     { name: '木头',   color: 0x8B4513, top: 0x654321, side: 0x8B4513, bottom: 0x654321 },
+        leaves:   { name: '树叶',   color: 0x2d5a27, top: 0x2d5a27, side: 0x2d5a27, bottom: 0x2d5a27 },
+        sand:     { name: '沙子',   color: 0xc2b280, top: 0xc2b280, side: 0xc2b280, bottom: 0xc2b280 },
+        brick:    { name: '砖块',   color: 0xb22222, top: 0xb22222, side: 0xb22222, bottom: 0xb22222 },
+        plank:    { name: '木板',   color: 0xdeb887, top: 0xdeb887, side: 0xdeb887, bottom: 0xdeb887 },
+        glass:    { name: '玻璃',   color: 0x87ceeb, top: 0x87ceeb, side: 0x87ceeb, bottom: 0x87ceeb, transparent: true },
+        water:    { name: '水',     color: 0x3366aa, top: 0x3366aa, side: 0x3366aa, bottom: 0x3366aa, transparent: true },
+        gravel:   { name: '沙砾',   color: 0x808080, top: 0x808080, side: 0x808080, bottom: 0x808080 },
+        snow:     { name: '雪',     color: 0xffffff, top: 0xffffff, side: 0xe8e8e8, bottom: 0xc0c0c0 },
+        ice:      { name: '冰',     color: 0x88ddff, top: 0x88ddff, side: 0x88ddff, bottom: 0x88ddff, transparent: true },
+        coal:     { name: '煤矿',   color: 0x2d2d2d, top: 0x2d2d2d, side: 0x2d2d2d, bottom: 0x2d2d2d },
+        iron:     { name: '铁矿',   color: 0x8b8b9e, top: 0x8b8b9e, side: 0x8b8b9e, bottom: 0x8b8b9e },
+        gold:     { name: '金矿',   color: 0x6b5a2d, top: 0x7a6b3a, side: 0x6b5a2d, bottom: 0x5a4a20 },
+        obsidian: { name: '黑曜石', color: 0x1a0a2e, top: 0x1a0a2e, side: 0x1a0a2e, bottom: 0x1a0a2e },
+        wool_white:{ name: '白羊毛', color: 0xf5f5f5, top: 0xf5f5f5, side: 0xf5f5f5, bottom: 0xf5f5f5 },
+        wool_red:  { name: '红羊毛', color: 0xa52a2a, top: 0xa52a2a, side: 0xa52a2a, bottom: 0xa52a2a },
+        wool_blue: { name: '蓝羊毛', color: 0x4169e1, top: 0x4169e1, side: 0x4169e1, bottom: 0x4169e1 },
+        wool_green: { name: '绿羊毛', color: 0x228b22, top: 0x228b22, side: 0x228b22, bottom: 0x228b22 },
+        wool_yellow:{ name: '黄羊毛', color: 0xdaa520, top: 0xdaa520, side: 0xdaa520, bottom: 0xdaa520 },
+        concrete_white: { name: '白色混凝土', color: 0xe8e8e8, top: 0xe8e8e8, side: 0xe8e8e8, bottom: 0xe8e8e8 },
+        concrete_red:   { name: '红色混凝土', color: 0x8b0000, top: 0x8b0000, side: 0x8b0000, bottom: 0x8b0000 },
+        concrete_blue:  { name: '蓝色混凝土', color: 0x1e3a5f, top: 0x1e3a5f, side: 0x1e3a5f, bottom: 0x1e3a5f },
+        terracotta: { name: '陶瓦', color: 0x8b4513, top: 0x9a5520, side: 0x8b4513, bottom: 0x6b3510 },
+        glowstone: { name: '萤石', color: 0xffe4a0, top: 0xffe4a0, side: 0xffe4a0, bottom: 0xffe4a0 },
+        bookshelf: { name: '书架', color: 0x8B4513, top: 0x654321, side: 0x5a3a1a, bottom: 0x654321 },
+      };
+      const ALL_BLOCK_KEYS = Object.keys(BLOCK_TYPES);
+      const HOTBAR_SIZE = 9;
+      let hotbarSlots = ALL_BLOCK_KEYS.slice(0, HOTBAR_SIZE);
+
+      let scene, camera, renderer, world, controls;
+      let blocks = new Map();
+      const SIZE = 1;
+      const WORLD_SIZE = 20;
+      const WORLD_HEIGHT = 32;
+      const RAYCAST_MAX_DIST = 6;
+      const sharedMaterials = {};
+      const sharedBoxGeo = new THREE.BoxGeometry(SIZE, SIZE, SIZE);
+      let selectedSlot = 0;
+      let velocityY = 0;
+      let onGround = false;
+      const GRAVITY = -28;
+      const JUMP = 14;
+      const MOVE_SPEED = 6;
+      const EYE_HEIGHT = 1.62;
+      const MOUSE_SENSITIVITY = 0.002;
+      const TOUCH_SENSITIVITY = 0.003;
+      let pointerLock = false;
+      let euler = new THREE.Euler(0, 0, 0, 'YXZ');
+      let move = { forward: false, back: false, left: false, right: false };
+      let raycaster = new THREE.Raycaster();
+      let mouse = new THREE.Vector2(0, 0);
+      let blockHelper = null;
+      let hitBlock = null;
+      let hitFace = null;
+      let startScreen, hintEl;
+      let isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || ('ontouchstart' in window);
+      let touchLookId = null;
+      let touchLookPrev = { x: 0, y: 0 };
+      let mobileJustStarted = false;
+      let inventoryOpen = false;
+      let mobileJumpRequested = false;
+
+      function vecKey(x, y, z) {
+        return `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+      }
+
+      function simpleNoise(x, z) {
+        const sin = Math.sin(x * 0.1) * Math.cos(z * 0.07);
+        const cos = Math.cos(x * 0.06) * Math.sin(z * 0.1);
+        return sin * 8 + cos * 6 + 12;
+      }
+
+      function getMaterialsForType(typeKey) {
+        if (sharedMaterials[typeKey]) return sharedMaterials[typeKey];
+        const info = BLOCK_TYPES[typeKey];
+        if (!info) return null;
+        const mats = [
+          new THREE.MeshLambertMaterial({ color: info.side }),
+          new THREE.MeshLambertMaterial({ color: info.side }),
+          new THREE.MeshLambertMaterial({ color: info.top }),
+          new THREE.MeshLambertMaterial({ color: info.bottom }),
+          new THREE.MeshLambertMaterial({ color: info.side }),
+          new THREE.MeshLambertMaterial({ color: info.side }),
+        ];
+        if (info.transparent) mats.forEach(m => { m.transparent = true; m.opacity = 0.7; });
+        sharedMaterials[typeKey] = mats;
+        return mats;
+      }
+      function createBlockGeometry(typeKey) {
+        const mats = getMaterialsForType(typeKey);
+        if (!mats) return null;
+        return new THREE.Mesh(sharedBoxGeo, mats);
+      }
+
+      function addBlock(x, y, z, typeKey) {
+        const key = vecKey(x, y, z);
+        if (blocks.has(key)) return null;
+        const mesh = createBlockGeometry(typeKey);
+        if (!mesh) return null;
+        mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+        mesh.userData = { type: typeKey, grid: { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) } };
+        scene.add(mesh);
+        blocks.set(key, mesh);
+        return mesh;
+      }
+
+      function removeBlock(x, y, z) {
+        const key = vecKey(x, y, z);
+        const mesh = blocks.get(key);
+        if (mesh) {
+          scene.remove(mesh);
+          blocks.delete(key);
+          return true;
+        }
+        return false;
+      }
+
+      function getBlock(x, y, z) {
+        return blocks.get(vecKey(x, y, z)) || null;
+      }
+
+      function getTerrainHeight(x, z) {
+        return Math.max(0, Math.min(WORLD_HEIGHT - 1, Math.floor(simpleNoise(Math.floor(x), Math.floor(z)))));
+      }
+      function getHighestBlockY(x, z) {
+        const ix = Math.floor(x), iz = Math.floor(z);
+        for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
+          if (getBlock(ix, y, iz)) return y;
+        }
+        return -1;
+      }
+      function generateWorld() {
+        for (let x = 0; x < WORLD_SIZE; x++) {
+          for (let z = 0; z < WORLD_SIZE; z++) {
+            const h = Math.max(0, Math.floor(simpleNoise(x, z)));
+            for (let y = 0; y <= h; y++) {
+              let type = 'dirt';
+              if (y === h) type = h > 8 ? 'grass' : 'sand';
+              else if (y < h - 4) type = 'stone';
+              addBlock(x, y, z, type);
+            }
+            if (h > 8 && Math.random() < 0.08) {
+              const treeH = 4 + Math.floor(Math.random() * 3);
+              for (let t = 1; t <= treeH; t++) addBlock(x, h + t, z, 'wood');
+              for (let dx = -2; dx <= 2; dx++)
+                for (let dz = -2; dz <= 2; dz++)
+                  for (let dy = 0; dy <= 2; dy++)
+                    if (Math.abs(dx) + Math.abs(dz) + Math.abs(dy) <= 3 && Math.random() < 0.7)
+                      addBlock(x + dx, h + treeH + dy, z + dz, 'leaves');
+            }
+          }
+        }
+      }
+
+      function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x87ceeb, 25, 70);
+
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(50, 80, 50);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x6699cc, 0.5));
+
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 300);
+        const spawnX = WORLD_SIZE / 2, spawnZ = WORLD_SIZE / 2 + 4;
+        camera.position.set(spawnX, 0, spawnZ);
+        camera.lookAt(spawnX, 0, spawnZ - 5);
+
+        renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(1);
+        document.getElementById('canvas').appendChild(renderer.domElement);
+
+        const outlineGeo = new THREE.BoxGeometry(SIZE + 0.02, SIZE + 0.02, SIZE + 0.02);
+        blockHelper = new THREE.Mesh(outlineGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true }));
+        blockHelper.visible = false;
+        scene.add(blockHelper);
+
+        generateWorld();
+        const topY = getHighestBlockY(spawnX, spawnZ);
+        const spawnY = topY >= 0 ? topY + 1 + EYE_HEIGHT : EYE_HEIGHT + 1;
+        camera.position.y = spawnY;
+        camera.lookAt(spawnX, topY + 2, spawnZ - 5);
+        velocityY = 0;
+        onGround = true;
+
+        for (let i = 0; i < HOTBAR_SIZE; i++) {
+          const slot = document.createElement('div');
+          slot.className = 'hotbar-slot' + (i === 0 ? ' selected' : '');
+          slot.dataset.index = i;
+          slot.addEventListener('click', () => { selectSlot(i); });
+          document.getElementById('hotbar').appendChild(slot);
+        }
+        updateHotbarDisplay();
+        fillInventoryGrid();
+        document.getElementById('inventory-close').addEventListener('click', toggleInventory);
+        if (isMobile) {
+          const invBtn = document.getElementById('mobile-inventory-btn');
+          invBtn.style.display = 'block';
+          invBtn.addEventListener('touchstart', (e) => { e.preventDefault(); toggleInventory(); }, { passive: false });
+        }
+
+        startScreen = document.getElementById('start-screen');
+        hintEl = document.getElementById('hint');
+        const container = document.getElementById('canvas');
+        container.addEventListener('click', () => {
+          if (!pointerLock) {
+            if (isMobile) {
+              pointerLock = true;
+              document.body.classList.add('playing');
+              document.getElementById('mobile-controls').classList.add('active');
+            } else {
+              container.requestPointerLock();
+            }
+          }
+        });
+        container.addEventListener('touchend', (e) => {
+          if (pointerLock || e.defaultPrevented) return;
+          e.preventDefault();
+          pointerLock = true;
+          mobileJustStarted = true;
+          setTimeout(() => { mobileJustStarted = false; }, 400);
+          document.body.classList.add('playing');
+          document.getElementById('mobile-controls').classList.add('active');
+        }, { passive: false });
+
+        window.addEventListener('resize', onResize);
+        document.addEventListener('pointerlockchange', onPointerLockChange);
+        document.addEventListener('keydown', onKeyDown);
+        document.addEventListener('keyup', onKeyUp);
+        document.addEventListener('mousemove', onMouseMove);
+        container.addEventListener('click', onCanvasClick);
+
+        if (isMobile) {
+          const startHint = document.getElementById('start-hint');
+          if (startHint) startHint.textContent = '触摸画面开始游戏';
+          const dpad = document.querySelector('.mobile-dpad');
+          ['forward','back','left','right'].forEach(dir => {
+            const btn = dpad.querySelector('[data-move="' + dir + '"]');
+            if (!btn) return;
+            const key = dir === 'forward' ? 'forward' : dir === 'back' ? 'back' : dir === 'left' ? 'left' : 'right';
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); move[key] = true; }, { passive: false });
+            btn.addEventListener('touchend', (e) => { e.preventDefault(); move[key] = false; }, { passive: false });
+          });
+          document.getElementById('mobile-jump').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            mobileJumpRequested = true;
+          }, { passive: false });
+          const lookEl = document.getElementById('mobile-look');
+          lookEl.addEventListener('touchstart', (e) => {
+            if (e.touches.length) {
+              e.preventDefault();
+              touchLookId = e.touches[0].identifier;
+              touchLookPrev.x = e.touches[0].clientX;
+              touchLookPrev.y = e.touches[0].clientY;
+            }
+          }, { passive: false });
+          lookEl.addEventListener('touchmove', (e) => {
+            for (let i = 0; i < e.touches.length; i++) {
+              if (e.touches[i].identifier !== touchLookId) continue;
+              const dx = e.touches[i].clientX - touchLookPrev.x;
+              const dy = e.touches[i].clientY - touchLookPrev.y;
+              touchLookPrev.x = e.touches[i].clientX;
+              touchLookPrev.y = e.touches[i].clientY;
+              euler.setFromQuaternion(camera.quaternion);
+              euler.y -= dx * TOUCH_SENSITIVITY;
+              euler.x -= dy * TOUCH_SENSITIVITY;
+              euler.x = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, euler.x));
+              euler.z = 0;
+              camera.quaternion.setFromEuler(euler);
+              break;
+            }
+          }, { passive: true });
+          lookEl.addEventListener('touchend', (e) => {
+            if (e.changedTouches) for (let i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === touchLookId) touchLookId = null;
+          }, { passive: true });
+          document.getElementById('mobile-break').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (hitBlock) { const g = hitBlock.userData.grid; removeBlock(g.x, g.y, g.z); }
+          }, { passive: false });
+          document.getElementById('mobile-place').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (hitBlock && hitFace) {
+              const g = hitBlock.userData.grid;
+              const nx = g.x + Math.round(hitFace.x), ny = g.y + Math.round(hitFace.y), nz = g.z + Math.round(hitFace.z);
+              if (ny >= 0 && ny < WORLD_HEIGHT && nx >= 0 && nx < WORLD_SIZE && nz >= 0 && nz < WORLD_SIZE)
+                addBlock(nx, ny, nz, hotbarSlots[selectedSlot]);
+            }
+          }, { passive: false });
+        }
+      }
+
+      const canvas = document.getElementById('canvas');
+      function onResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+
+      function onPointerLockChange() {
+        pointerLock = document.pointerLockElement === document.getElementById('canvas');
+        document.body.classList.toggle('playing', pointerLock);
+        if (!pointerLock) {
+          blockHelper.visible = false;
+        }
+      }
+
+      function onKeyDown(e) {
+        if (inventoryOpen) {
+          if (e.code === 'Escape' || e.code === 'KeyE') toggleInventory();
+          e.preventDefault();
+          return;
+        }
+        switch (e.code) {
+          case 'KeyW': move.forward = true; break;
+          case 'KeyS': move.back = true; break;
+          case 'KeyA': move.left = true; break;
+          case 'KeyD': move.right = true; break;
+          case 'Space': if (onGround) velocityY = JUMP; e.preventDefault(); break;
+          case 'Escape': if (inventoryOpen) toggleInventory(); else if (pointerLock) document.exitPointerLock(); break;
+          case 'KeyE': toggleInventory(); e.preventDefault(); break;
+          default:
+            const n = e.code.replace('Digit', '');
+            if (n >= '1' && n <= '9') selectSlot(parseInt(n, 10) - 1);
+        }
+      }
+
+      function onKeyUp(e) {
+        switch (e.code) {
+          case 'KeyW': move.forward = false; break;
+          case 'KeyS': move.back = false; break;
+          case 'KeyA': move.left = false; break;
+          case 'KeyD': move.right = false; break;
+        }
+      }
+
+      function onMouseMove(e) {
+        if (!pointerLock) return;
+        euler.setFromQuaternion(camera.quaternion);
+        euler.y -= e.movementX * MOUSE_SENSITIVITY;
+        euler.x -= e.movementY * MOUSE_SENSITIVITY;
+        euler.x = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, euler.x));
+        euler.z = 0;
+        camera.quaternion.setFromEuler(euler);
+      }
+
+      function selectSlot(i) {
+        selectedSlot = Math.max(0, Math.min(HOTBAR_SIZE - 1, i));
+        document.querySelectorAll('.hotbar-slot').forEach((el, idx) => {
+          el.classList.toggle('selected', idx === selectedSlot);
+        });
+      }
+      function updateHotbarDisplay() {
+        document.querySelectorAll('.hotbar-slot').forEach((el, i) => {
+          const typeKey = hotbarSlots[i];
+          const info = BLOCK_TYPES[typeKey];
+          if (info) {
+            const r = (info.color >> 16) & 255, g = (info.color >> 8) & 255, b = info.color & 255;
+            el.innerHTML = `<span class="hotbar-color" style="color:rgb(${r},${g},${b})">■</span><span class="hotbar-name" title="${info.name}">${info.name}</span>`;
+          }
+          el.classList.toggle('selected', i === selectedSlot);
+        });
+      }
+      function toggleInventory() {
+        inventoryOpen = !inventoryOpen;
+        const el = document.getElementById('inventory');
+        el.classList.toggle('open', inventoryOpen);
+        if (inventoryOpen) {
+          move.forward = move.back = move.left = move.right = false;
+          if (pointerLock) document.exitPointerLock();
+        }
+      }
+      function fillInventoryGrid() {
+        const grid = document.getElementById('inventory-grid');
+        if (!grid) return;
+        grid.innerHTML = '';
+        ALL_BLOCK_KEYS.forEach((typeKey) => {
+          const info = BLOCK_TYPES[typeKey];
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          cell.className = 'inventory-cell';
+          cell.title = info.name;
+          cell.innerHTML = `<span class="inventory-color" style="color:rgb(${(info.color >> 16) & 255},${(info.color >> 8) & 255},${info.color & 255})">■</span><span class="inventory-cell-name">${info.name}</span>`;
+          cell.addEventListener('click', () => {
+            hotbarSlots[selectedSlot] = typeKey;
+            updateHotbarDisplay();
+            if (isMobile) toggleInventory();
+          });
+          grid.appendChild(cell);
+        });
+      }
+
+      function raycastBlock() {
+        raycaster.setFromCamera(mouse, camera);
+        raycaster.far = RAYCAST_MAX_DIST;
+        const px = camera.position.x, py = camera.position.y, pz = camera.position.z;
+        const meshes = [];
+        blocks.forEach((mesh) => {
+          const g = mesh.userData.grid;
+          const dx = g.x + 0.5 - px, dy = g.y + 0.5 - py, dz = g.z + 0.5 - pz;
+          if (dx*dx + dy*dy + dz*dz <= RAYCAST_MAX_DIST * RAYCAST_MAX_DIST) meshes.push(mesh);
+        });
+        const hits = raycaster.intersectObjects(meshes, false);
+        if (hits.length === 0) {
+          hitBlock = null;
+          hitFace = null;
+          blockHelper.visible = false;
+          return;
+        }
+        const hit = hits[0];
+        hitBlock = hit.object;
+        const normal = hit.face.normal;
+        hitFace = { x: normal.x, y: normal.y, z: normal.z };
+        const g = hit.object.userData.grid;
+        blockHelper.position.set(g.x + 0.5, g.y + 0.5, g.z + 0.5);
+        blockHelper.visible = true;
+      }
+
+      function onCanvasClick(e) {
+        if (!pointerLock) return;
+        if (isMobile && mobileJustStarted) return;
+        if (e.button === 0 || (isMobile && e.button === undefined)) {
+          if (hitBlock) {
+            const g = hitBlock.userData.grid;
+            removeBlock(g.x, g.y, g.z);
+          }
+        } else if (e.button === 2) {
+          if (hitBlock && hitFace) {
+            const g = hitBlock.userData.grid;
+            const nx = g.x + Math.round(hitFace.x);
+            const ny = g.y + Math.round(hitFace.y);
+            const nz = g.z + Math.round(hitFace.z);
+            if (ny >= 0 && ny < WORLD_HEIGHT && nx >= 0 && nx < WORLD_SIZE && nz >= 0 && nz < WORLD_SIZE) {
+              const typeKey = hotbarSlots[selectedSlot];
+              addBlock(nx, ny, nz, typeKey);
+            }
+          }
+        }
+      }
+
+      document.addEventListener('contextmenu', e => e.preventDefault());
+
+      function updatePlayer(dt) {
+        euler.setFromQuaternion(camera.quaternion);
+        euler.z = 0;
+        const dir = new THREE.Vector3(0, 0, -1).applyEuler(euler);
+        dir.y = 0;
+        dir.normalize();
+        const right = new THREE.Vector3(1, 0, 0).applyEuler(euler);
+        right.y = 0;
+        right.normalize();
+
+        let dx = 0, dz = 0;
+        if (move.forward) { dx += dir.x; dz += dir.z; }
+        if (move.back) { dx -= dir.x; dz -= dir.z; }
+        if (move.left) { dx -= right.x; dz -= right.z; }
+        if (move.right) { dx += right.x; dz += right.z; }
+        if (dx !== 0 || dz !== 0) {
+          const len = Math.sqrt(dx * dx + dz * dz);
+          dx = (dx / len) * MOVE_SPEED * dt;
+          dz = (dz / len) * MOVE_SPEED * dt;
+        }
+
+        velocityY += GRAVITY * dt;
+        let ny = camera.position.y + velocityY * dt;
+        const px = camera.position.x;
+        const pz = camera.position.z;
+        const margin = 0.3;
+        const foot = camera.position.y - EYE_HEIGHT;
+        const head = camera.position.y + 0.3;
+
+        onGround = false;
+        const bx0 = Math.floor(px + dx), bz0 = Math.floor(pz + dz);
+        const bxStand = Math.floor(px), bzStand = Math.floor(pz);
+        const blockUnderFoot = Math.floor(foot - 1e-6);
+        if (velocityY <= 0 && blockUnderFoot >= 0) {
+          if (getBlock(bxStand, blockUnderFoot, bzStand) || getBlock(bx0, blockUnderFoot, bz0)) {
+            if (foot <= blockUnderFoot + 1.001) {
+              ny = blockUnderFoot + 1 + EYE_HEIGHT;
+              velocityY = 0;
+              onGround = true;
+            }
+          }
+        } else if (velocityY > 0 && getBlock(bx0, Math.floor(head) + 1, bz0)) {
+          ny = camera.position.y;
+          velocityY = 0;
+        }
+        const npx = px + dx, npz = pz + dz;
+        let canMoveX = true, canMoveZ = true;
+        const byFoot = Math.floor(camera.position.y - EYE_HEIGHT);
+        const byHead = Math.floor(camera.position.y + 0.3);
+        const xMin = Math.floor(npx - margin), xMax = Math.floor(npx + margin);
+        const zMinCur = Math.floor(pz - margin), zMaxCur = Math.floor(pz + margin);
+        const zMinNew = Math.floor(npz - margin), zMaxNew = Math.floor(npz + margin);
+        const xMinCur = Math.floor(px - margin), xMaxCur = Math.floor(px + margin);
+        for (let iy = byFoot; iy <= byHead; iy++) {
+          if (getBlock(xMin, iy, zMinCur) || getBlock(xMin, iy, zMaxCur) || getBlock(xMax, iy, zMinCur) || getBlock(xMax, iy, zMaxCur)) canMoveX = false;
+          if (getBlock(xMinCur, iy, zMinNew) || getBlock(xMinCur, iy, zMaxNew) || getBlock(xMaxCur, iy, zMinNew) || getBlock(xMaxCur, iy, zMaxNew)) canMoveZ = false;
+        }
+        camera.position.x = canMoveX ? npx : px;
+        camera.position.z = canMoveZ ? npz : pz;
+        camera.position.y = Math.max(EYE_HEIGHT, Math.min(WORLD_HEIGHT - 0.5, ny));
+        if (camera.position.y <= EYE_HEIGHT + 0.1) { velocityY = 0; onGround = true; }
+        if (isMobile && mobileJumpRequested && onGround) {
+          velocityY = JUMP;
+          mobileJumpRequested = false;
+        }
+      }
+
+      let lastTime = performance.now();
+      function animate() {
+        requestAnimationFrame(animate);
+        const now = performance.now();
+        const dt = Math.min((now - lastTime) / 1000, 0.1);
+        lastTime = now;
+
+        if (pointerLock && !inventoryOpen) {
+          updatePlayer(dt);
+          raycastBlock();
+        }
+        renderer.render(scene, camera);
+      }
+
+      init();
+      animate();
+    })();
+  </script>
+</body>
+</html>
